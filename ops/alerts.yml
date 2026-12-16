@@ -1,0 +1,32 @@
+groups:
+  - name: cashtag-verifier
+    rules:
+      - alert: CashtagVerifierDown
+        expr: (max(up{job="cashtag-verifier"}) == 0) or absent(up{job="cashtag-verifier"})
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: All verifier targets are unavailable. Check pods and database connectivity.
+      - alert: CashtagQueueDelayed
+        expr: max(cashtag_overdue_seconds) > 300 or max(cashtag_outbox_age_seconds) > 300
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Checks or Kafka delivery are overdue. Inspect queue age, provider limits and broker health.
+      - alert: CashtagProviderPaused
+        expr: max(cashtag_pause_seconds) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Provider requests are paused. Check signing, region, schema and Retry-After before resuming.
+      - alert: CashtagChecksFailing
+        expr: sum(increase(cashtag_events_total{reason=~"transport|service|limited|protocol|auth|exhausted|worker_error|publish_error"}[10m])) >= 5
+        labels: {severity: warning}
+        annotations:
+          summary: Repeated check or delivery failures. Preserve current bindings and investigate the dependency.
+      - alert: CashtagReviewRequired
+        expr: max(cashtag_review_bindings) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Review unresolved bindings using the restricted verifier database or Kafka consumer.

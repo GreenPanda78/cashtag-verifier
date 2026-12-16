@@ -1,0 +1,7 @@
+/cashtag-verifier
+/*.exe
+.env*
+*.out
+*.test
+*.pem
+*.key
