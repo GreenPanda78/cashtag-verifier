@@ -30,8 +30,8 @@ func testDB(t *testing.T) store {
 		t.Skip("requires disposable TEST_DATABASE_URL")
 	}
 	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil || (cfg.ConnConfig.Host != "127.0.0.1" && cfg.ConnConfig.Host != "localhost") {
-		t.Fatal("use loopback test DB")
+	if err != nil || (cfg.ConnConfig.Host != "127.0.0.1" && cfg.ConnConfig.Host != "localhost" && cfg.ConnConfig.Host != "/var/run/postgresql") {
+		t.Fatal("use local test DB")
 	}
 	cfg.MaxConns = 8
 	db, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -150,6 +150,36 @@ func TestFleetAdmissionAndCooldown(t *testing.T) {
 	assertSQL(t, s, "SELECT count(*)=1 FROM bindings WHERE reason='limited' AND attempts=1 AND state='pending'")
 }
 
+func TestOutageAndExpiredEvidence(t *testing.T) {
+	s := testDB(t)
+	enroll(t, s)
+	ctx := t.Context()
+	for i := range 5 {
+		execSQL(t, s, "UPDATE bindings SET due_at=now()")
+		b, ok, err := s.claim(ctx)
+		if !ok || err != nil {
+			t.Fatalf("claim %d: %v", i, err)
+		}
+		r := result{Reason: "service"}
+		if ok, err = s.finish(ctx, b, r, decide(b, r)); !ok || err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertSQL(t, s, "SELECT failures=5 AND paused_until>now() FROM provider_gate")
+	execSQL(t, s, "UPDATE provider_gate SET paused_until=now()")
+	execSQL(t, s, "UPDATE bindings SET state='suspect',mismatch_at=now()-interval '3 hours',due_at=now()")
+	b, ok, err := s.claim(ctx)
+	if !ok || err != nil || b.Confirmable {
+		t.Fatalf("stale evidence: %v", err)
+	}
+	r := result{Reason: "mismatch"}
+	if ok, err = s.finish(ctx, b, r, decide(b, r)); !ok || err != nil {
+		t.Fatal(err)
+	}
+	assertSQL(t, s, "SELECT state='suspect' AND due_at>now()+interval '14 minutes' FROM bindings")
+	assertSQL(t, s, "SELECT failures=0 FROM provider_gate")
+}
+
 func TestEndToEnd(t *testing.T) {
 	st := testDB(t)
 	enroll(t, st)
@@ -190,6 +220,9 @@ func TestEndToEnd(t *testing.T) {
 	for i, state := range []string{"verified", "verified", "suspect", "suspect", "changed", "verified"} {
 		if i > 0 {
 			execSQL(t, st, "UPDATE bindings SET due_at=now()")
+		}
+		if i == 4 {
+			execSQL(t, st, "UPDATE bindings SET mismatch_at=now()-interval '16 minutes'")
 		}
 		if ok, err := s.verify(ctx); err != nil || !ok {
 			t.Fatalf("verify %d: %v", i, err)
@@ -344,5 +377,9 @@ func TestServiceLifecycle(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("shutdown timeout")
+	}
+	t.Setenv("CASH_CLIENT_ID", "other")
+	if err := run(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "provider scope") {
+		t.Fatal("allowed cross-client reuse", err)
 	}
 }

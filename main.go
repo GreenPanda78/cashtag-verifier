@@ -123,8 +123,9 @@ func run(ctx context.Context, args []string) error {
 	defer kafka.Close()
 	s := service{store: store{db, time.Second / time.Duration(qps)}, provider: c, kafka: kafka}
 	var ready bool
-	if db.QueryRow(startup, "SELECT singleton FROM provider_gate").Scan(&ready) != nil {
-		return errors.New("check database and migration")
+	if db.QueryRow(startup, `UPDATE provider_gate SET client_scope=$1
+		WHERE client_scope IS NULL OR client_scope=$1 RETURNING singleton`, c.host+"/"+c.clientID).Scan(&ready) != nil {
+		return errors.New("check database, migration and provider scope")
 	}
 	listener, err := net.Listen("tcp", setting("LISTEN", "127.0.0.1:9090"))
 	if err != nil {

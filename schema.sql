@@ -11,6 +11,7 @@ CREATE TABLE bindings (
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 3),
     checked_at timestamptz,
     verified_at timestamptz,
+    mismatch_at timestamptz,
     due_at timestamptz,
     lease_until timestamptz,
     fence bigint NOT NULL DEFAULT 0,
@@ -33,13 +34,15 @@ LANGUAGE sql AS $$
     ON CONFLICT (binding_id) DO UPDATE SET
         version=excluded.version,handle=excluded.handle,customer_id=excluded.customer_id,
         state=excluded.state,due_at=excluded.due_at,attempts=0,reason='new',
-        checked_at=NULL,verified_at=NULL,lease_until=NULL,fence=bindings.fence+1,revision=0
+        checked_at=NULL,verified_at=NULL,mismatch_at=NULL,lease_until=NULL,fence=bindings.fence+1,revision=0
     WHERE bindings.version < excluded.version;
 $$;
 
 -- A single row serializes admission only. No transaction spans a provider call.
 CREATE TABLE provider_gate (
     singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+    client_scope text,
+    failures integer NOT NULL DEFAULT 0,
     next_slot timestamptz NOT NULL DEFAULT now(),
     paused_until timestamptz NOT NULL DEFAULT now()
 );

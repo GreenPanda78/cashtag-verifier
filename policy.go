@@ -18,6 +18,7 @@ type binding struct {
 	ID, Handle, Customer, State string
 	Version, Fence              int64
 	Attempts                    int
+	Confirmable                 bool
 }
 
 type result struct {
@@ -56,7 +57,7 @@ func decide(b binding, r result) decision {
 	case "match":
 		d.State = "verified"
 	case "mismatch":
-		if b.State == "suspect" || b.State == "changed" {
+		if (b.State == "suspect" && b.Confirmable) || b.State == "changed" {
 			d.State = "changed"
 		} else {
 			d.State = "suspect"

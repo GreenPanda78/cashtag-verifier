@@ -11,20 +11,8 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: verifier_test
-          POSTGRES_PASSWORD: ephemeral_ci
-          POSTGRES_DB: verifier_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U verifier_test"
-          --health-interval 5s --health-timeout 3s --health-retries 10
     env:
-      TEST_DATABASE_URL: postgres://verifier_test:ephemeral_ci@127.0.0.1:5432/verifier_test?sslmode=disable
+      TEST_DATABASE_URL: postgres:///verifier_test?host=/var/run/postgresql&sslmode=disable
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -32,6 +20,11 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27.x'
+      - name: Start runner PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createuser --createdb "$(whoami)"
+          createdb verifier_test
       - run: go mod verify
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...

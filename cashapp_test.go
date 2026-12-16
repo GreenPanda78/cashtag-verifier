@@ -139,6 +139,10 @@ func TestDecisions(t *testing.T) {
 		t.Fatal(d)
 	}
 	b.State = d.State
+	if decide(b, result{Reason: "mismatch"}).State != "suspect" {
+		t.Error("stale or premature confirmation")
+	}
+	b.Confirmable = true
 	for _, reason := range []string{"auth", "protocol", "transport", "service", "limited"} {
 		d = decide(b, result{Reason: reason})
 		if d.State != "suspect" || d.Delay <= 0 {

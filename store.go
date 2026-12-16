@@ -35,8 +35,9 @@ func (s store) claim(ctx context.Context) (binding, bool, error) {
  )
  UPDATE bindings b SET lease_until=clock_timestamp()+$2::interval,fence=fence+1
  FROM candidate c,admitted WHERE b.binding_id=c.binding_id
- RETURNING b.binding_id::text,handle,coalesce(customer_id,''),state,version,fence,attempts`,
-		s.spacing, lease).Scan(&b.ID, &b.Handle, &b.Customer, &b.State, &b.Version, &b.Fence, &b.Attempts)
+ RETURNING b.binding_id::text,handle,coalesce(customer_id,''),state,version,fence,attempts,
+    coalesce(now()-mismatch_at BETWEEN $3::interval AND interval '2 hours',false)`,
+		s.spacing, lease, confirmationDelay).Scan(&b.ID, &b.Handle, &b.Customer, &b.State, &b.Version, &b.Fence, &b.Attempts, &b.Confirmable)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return binding{}, false, nil
 	}
@@ -49,11 +50,15 @@ func (s store) finish(ctx context.Context, b binding, r result, d decision) (boo
 	var applied bool
 	err := s.db.QueryRow(ctx, `
  WITH pause AS (
-   UPDATE provider_gate SET paused_until=greatest(paused_until,clock_timestamp()+$1::interval)
-   WHERE $1::interval>interval '0'
+   UPDATE provider_gate SET
+      failures=CASE WHEN $3 IN ('transport','service') THEN least(5,failures+1) ELSE 0 END,
+      paused_until=greatest(paused_until,clock_timestamp()+$1::interval,
+         CASE WHEN $3 IN ('transport','service') AND failures>=4 THEN clock_timestamp()+interval '1 minute' END)
+   WHERE $3 NOT IN ('needs_link','invalid_format')
  ), saved AS (
    UPDATE bindings SET state=$2,reason=$3,attempts=$4,checked_at=now(),
       verified_at=CASE WHEN $3='match' THEN now() ELSE verified_at END,
+      mismatch_at=CASE WHEN $3='mismatch' THEN now() WHEN $3='match' THEN NULL ELSE mismatch_at END,
       due_at=CASE WHEN $5::interval>interval '0' THEN now()+$5::interval END,
       lease_until=NULL,revision=revision+CASE WHEN state<>$2 THEN 1 ELSE 0 END
    WHERE binding_id=$6 AND version=$7 AND fence=$8 AND lease_until>clock_timestamp()
