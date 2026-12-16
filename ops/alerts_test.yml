@@ -1,0 +1,46 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="cashtag-verifier"}'
+        values: '0x12'
+      - series: cashtag_overdue_seconds
+        values: '350x12'
+      - series: cashtag_outbox_age_seconds
+        values: '0x12'
+      - series: cashtag_pause_seconds
+        values: '300-20x12'
+      - series: 'cashtag_events_total{reason="service"}'
+        values: '0+1x12'
+      - series: cashtag_review_bindings
+        values: '2x12'
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 0m
+        exp_samples: []
+      - expr: count(ALERTS{alertstate="firing", severity="critical"})
+        eval_time: 3m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      - expr: count(ALERTS{alertstate="firing", severity="warning"})
+        eval_time: 11m
+        exp_samples:
+          - labels: '{}'
+            value: 3
+  - interval: 1m
+    input_series:
+      - series: 'up{job="cashtag-verifier"}'
+        values: '1x12'
+      - series: cashtag_outbox_age_seconds
+        values: '0x12'
+      - series: cashtag_overdue_seconds
+        values: '0x12'
+      - series: 'cashtag_events_total{reason="match"}'
+        values: '0+40x12'
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 11m
+        exp_samples: []
