@@ -22,9 +22,7 @@ func (s *service) routes() http.Handler {
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		var ok bool
-		if s.db.QueryRow(ctx, `SELECT EXISTS(SELECT FROM provider_gate) AND
- to_regclass('bindings') IS NOT NULL AND to_regclass('outbox') IS NOT NULL`).Scan(&ok) != nil || !ok {
+		if !schemaReady(ctx, s.db) {
 			http.Error(w, "database unavailable", 503)
 		}
 	})

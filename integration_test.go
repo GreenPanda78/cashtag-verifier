@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -24,6 +26,15 @@ import (
 const id = "20f9e668-9b1d-4d46-a304-b6eb759780fe"
 
 func testDB(t *testing.T) store {
+	t.Helper()
+	s := emptyDB(t)
+	if err := migrate(t.Context(), s.db); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func emptyDB(t *testing.T) store {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -56,9 +67,39 @@ func testDB(t *testing.T) store {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	s := store{pool, 0}
-	execSQL(t, s, schema)
-	return s
+	return store{pool, 0}
+}
+
+func TestConcurrentMigration(t *testing.T) {
+	s := emptyDB(t)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if err := migrate(t.Context(), s.db); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	enroll(t, s)
+	if err := migrate(t.Context(), s.db); err != nil {
+		t.Fatal(err)
+	}
+	assertSQL(t, s, "SELECT count(*)=1 FROM bindings WHERE version=1")
+	execSQL(t, s, "UPDATE verifier_schema SET digest='unexpected'")
+	if err := migrate(t.Context(), s.db); err == nil || schemaReady(t.Context(), s.db) {
+		t.Fatal("unexpected schema accepted")
+	}
+	assertSQL(t, s, "SELECT count(*)=1 FROM bindings WHERE version=1")
+}
+
+func TestFailedMigrationIsAtomic(t *testing.T) {
+	s := emptyDB(t)
+	execSQL(t, s, "CREATE TABLE outbox (original integer)")
+	if err := migrate(t.Context(), s.db); err == nil {
+		t.Fatal("expected schema conflict")
+	}
+	assertSQL(t, s, "SELECT to_regclass('bindings') IS NULL AND to_regclass('verifier_schema') IS NULL AND to_regclass('outbox') IS NOT NULL")
 }
 
 func execSQL(t *testing.T, s store, sql string, args ...any) {
@@ -190,7 +231,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cluster.Close()
-	p, err := producer(strings.Join(cluster.ListenAddrs(), ","), "", "", true)
+	p, err := producer(strings.Join(cluster.ListenAddrs(), ","), "", "", true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,6 +338,32 @@ func TestOutboxRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSQL(t, s, "SELECT count(*)=0 FROM outbox")
+}
+
+func TestSecureKafka(t *testing.T) {
+	// Reuse the loopback certificate generated for Go's HTTPS test server.
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	password := rand.Text()
+	cluster, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic),
+		kfake.TLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: server.TLS.Certificates}),
+		kfake.EnableSASL(), kfake.Superuser("SCRAM-SHA-512", "verifier", password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cluster.Close()
+	client, err := producer(strings.Join(cluster.ListenAddrs(), ","), "verifier", password, false, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := client.ProduceSync(ctx, &kgo.Record{Topic: topic, Value: []byte("test")}).FirstErr(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestAtomicFailureAndRetry(t *testing.T) {

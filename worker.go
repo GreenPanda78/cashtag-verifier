@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
+	"net"
 	"strings"
 	"time"
 
@@ -23,14 +26,22 @@ type service struct {
 
 const topic = "cashtag.verification.v1"
 
-func producer(brokers, user, password string, local bool) (*kgo.Client, error) {
+func producer(brokers, user, password string, local bool, roots *x509.CertPool) (*kgo.Client, error) {
 	opts := []kgo.Opt{
 		kgo.SeedBrokers(strings.Split(brokers, ",")...),
 		kgo.RecordRetries(2), kgo.RecordDeliveryTimeout(10 * time.Second),
 		kgo.AllowIdempotentProduceCancellation(),
 	}
-	if !local {
-		opts = append(opts, kgo.DialTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12}),
+	if local {
+		// Brokers can advertise different addresses after bootstrap.
+		opts = append(opts, kgo.Dialer(func(ctx context.Context, network, address string) (net.Conn, error) {
+			if !localBrokers(address) {
+				return nil, errors.New("non-loopback plaintext broker")
+			}
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, address)
+		}))
+	} else {
+		opts = append(opts, kgo.DialTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}),
 			kgo.SASL(scram.Auth{User: user, Pass: password}.AsSha512Mechanism()))
 	}
 	return kgo.NewClient(opts...)
@@ -92,22 +103,25 @@ func (s *service) dispatch(ctx context.Context) (bool, error) {
 }
 
 func (s *service) loop(ctx context.Context, work func(context.Context) (bool, error), idle time.Duration) {
+	delay := idle
 	for ctx.Err() == nil {
 		job, cancel := context.WithTimeout(ctx, 25*time.Second)
 		busy, err := work(job)
 		cancel()
-		delay := idle
 		if err != nil && ctx.Err() == nil {
 			s.metrics.count("worker_error")
 			slog.Error("worker operation failed", "error_type", errorType(err))
 			delay = time.Second * 3
 		} else if busy {
+			delay = idle
 			continue
+		} else {
+			delay = min(2*time.Second, delay*2)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay):
+		case <-time.After(delay/2 + rand.N(delay/2)):
 		}
 	}
 }

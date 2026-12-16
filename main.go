@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,8 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed schema.sql
-var schema string
+var version = "v0.1.0-rc.1"
+var revision = "development"
 
 var regionCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
@@ -68,6 +67,23 @@ func localBrokers(list string) bool {
 }
 
 func run(ctx context.Context, args []string) error {
+	mode := "serve"
+	if len(args) == 1 {
+		mode = args[0]
+	}
+	if len(args) > 1 {
+		return errors.New("expected one command")
+	}
+	switch mode {
+	case "version":
+		fmt.Println("cashtag-verifier", version, revision)
+		return nil
+	case "demo":
+		return demo(ctx, os.Stdout)
+	case "serve", "migrate":
+	default:
+		return errors.New("usage: cashtag-verifier [serve|migrate|demo|version]")
+	}
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		return errors.New("missing DATABASE_URL")
@@ -89,15 +105,11 @@ func run(ctx context.Context, args []string) error {
 	defer db.Close()
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if len(args) == 1 && args[0] == "migrate" {
-		_, err = db.Exec(startup, schema)
-		if err != nil {
-			return fmt.Errorf("migration failed (%s)", errorType(err))
-		}
-		return nil
+	if mode == "migrate" {
+		return migrate(startup, db)
 	}
-	if len(args) != 0 {
-		return errors.New("usage: cashtag-verifier [migrate]")
+	if !schemaReady(startup, db) {
+		return errors.New("database unavailable or schema mismatch, check migration")
 	}
 	c, err := provider()
 	if err != nil {
@@ -116,7 +128,7 @@ func run(ctx context.Context, args []string) error {
 	if brokers == "" || local && (c.host == "api.cash.app" || !localBrokers(brokers)) || !local && (user == "" || pass == "") {
 		return errors.New("invalid Kafka settings")
 	}
-	kafka, err := producer(brokers, user, pass, local)
+	kafka, err := producer(brokers, user, pass, local, nil)
 	if err != nil {
 		return errors.New("Kafka configuration failed")
 	}
@@ -141,7 +153,7 @@ func run(ctx context.Context, args []string) error {
 		wg.Go(func() { s.loop(ctx, s.verify, s.spacing) })
 	}
 	wg.Go(func() { s.loop(ctx, s.dispatch, 250*time.Millisecond) })
-	slog.Info("verifier started", "workers", workers, "qps", qps, "host", c.host)
+	slog.Info("verifier started", "version", version, "revision", revision, "workers", workers, "qps", qps, "host", c.host)
 	select {
 	case <-ctx.Done():
 	case <-failure:

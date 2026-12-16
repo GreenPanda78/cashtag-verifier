@@ -29,4 +29,27 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race -count=1 -cover -timeout=120s ./...
-      - run: CGO_ENABLED=0 go build ./...
+      - name: Build release archives and verify checksums
+        run: |
+          python3 ops/package.py
+          cd dist
+          sha256sum --check SHA256SUMS
+      - name: Exercise packaged worker and network-isolated container
+        run: |
+          unzip -q dist/*-linux-amd64.zip -d "$RUNNER_TEMP/verifier"
+          cd "$RUNNER_TEMP/verifier"
+          ./cashtag-verifier version | grep -F "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+          ./cashtag-verifier demo
+          export DATABASE_URL="$TEST_DATABASE_URL"
+          ./cashtag-verifier migrate
+          ./cashtag-verifier migrate
+          cp /etc/ssl/certs/ca-certificates.crt .
+          docker build --network=none -t verifier-test .
+          docker run --rm --network=none --read-only --cap-drop=ALL verifier-test demo
+      - name: Save verified packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standalone-verifier
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0

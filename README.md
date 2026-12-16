@@ -4,6 +4,12 @@ A standalone Go worker for [BNT-101](https://zagnu-bounty-website.vercel.app/bou
 
 **Access boundary** — This service needs a permitted Cash App Pay Partner client with `CUSTOMERS_READ` and a trusted customer ID for each linked user. A Cashtag alone yields `needs_link`. The worker cannot attest to a payment, change a destination or remove an order book entry. See [endpoint research](research.md) and the [backend handoff](INTEGRATION.md).
 
+## Try the release without credentials
+
+Download the `standalone-verifier` artifact from a successful GitHub Actions run and extract it. Verify the checksums, then unzip the package for your platform. On Linux run `./cashtag-verifier demo`. On Windows use `.\cashtag-verifier.exe demo`. From a Go checkout use `go run . demo`.
+
+The command uses synthetic HTTP responses entirely in memory. It exercises request signing, parsing, outage handling, two spaced mismatches and recovery. The elapsed time is simulated. It never reads a real customer, opens a network connection or writes a database. See the [release guide](RELEASE.md) for packaging, container startup and checks before deployment.
+
 ## Run the test suite
 
 Use Go 1.26 or later and a disposable local PostgreSQL database. The tests use synthetic data, a local TLS server and a Kafka protocol test broker. No Cash App credentials or external broker are required.
@@ -23,7 +29,7 @@ For TCP, set the test URL to your local PostgreSQL connection string using 127.0
 
 ## Start the worker
 
-1. Provision a dedicated database for this environment and Cash App client. Supply `DATABASE_URL` through your secret manager. Run the initial migration **once** as the migration role.
+1. Provision a dedicated database for this environment and Cash App client. Supply `DATABASE_URL` through your secret manager. Run `migrate` as the migration role. Repeated and concurrent runs are safe for the same version.
 2. Create the Kafka topic `cashtag.verification.v1`. Grant the worker produce access. Configure the worker environment below and switch to the runtime database role.
 3. Start the binary. Load a synthetic sandbox link through [set_binding](INTEGRATION.md) using a separate trusted enrollment adapter. The first check is due immediately.
 
@@ -34,7 +40,7 @@ go build -trimpath -o cashtag-verifier .
 ./cashtag-verifier
 ```
 
-A [Dockerfile](Dockerfile) builds an unprivileged static binary. For EKS, run migration as a one-off Job and the worker as a Deployment. Inject secrets at runtime. Keep the monitoring port private and allow SIGTERM at least 30 seconds for shutdown.
+The [Dockerfile](Dockerfile) packages the tested static Linux binary as an unprivileged container. For EKS, run migration as a one-off Job and the worker as a Deployment. Inject secrets at runtime. Keep the monitoring port private and allow SIGTERM at least 30 seconds for shutdown.
 
 | Setting | Behavior |
 | --- | --- |

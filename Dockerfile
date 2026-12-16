@@ -1,12 +1,7 @@
-FROM golang:1.27-alpine AS build
-WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download && go mod verify
-COPY *.go schema.sql ./
-RUN CGO_ENABLED=0 go build -trimpath -o /verifier .
-
+# Build in the extracted Linux release directory with a trusted CA bundle.
 FROM scratch
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /verifier /verifier
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --chmod=0555 cashtag-verifier /verifier
+COPY THIRD_PARTY.txt /THIRD_PARTY.txt
 USER 65532:65532
 ENTRYPOINT ["/verifier"]

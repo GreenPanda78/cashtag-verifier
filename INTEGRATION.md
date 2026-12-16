@@ -32,6 +32,8 @@ SELECT set_binding('64a9f202-f43f-4bcf-b023-70b86b0afcce', 2, NULL, NULL);
 
 Use separate migration, enrollment and worker roles. The SQL function runs with invoker rights. Only the trusted adapter should have enrollment privileges, including SELECT, INSERT and UPDATE on bindings. The worker needs SELECT and UPDATE on bindings and provider_gate, and SELECT, INSERT, UPDATE and DELETE on outbox. Limit worker updates to scheduling, verification, lease and gate columns. Use a private schema, fixed search path and encrypted storage. Keep a separate database for each environment and client. The first worker pins its host and client ID in provider_gate. Rotation of the signing key within that client does not require a new binding.
 
+The worker also requires SELECT on `verifier_schema`. The migration role creates all objects. Preserve the ledger when backing up or restoring the database.
+
 ### Consume state changes
 
 The topic is `cashtag.verification.v1`. The record key is the binding UUID. The value is UTF-8 JSON. Numeric identifiers are decimal strings to preserve precision.

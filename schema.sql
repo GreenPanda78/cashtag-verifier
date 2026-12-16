@@ -1,5 +1,4 @@
--- Apply once in a dedicated verifier database. Use a migration role.
-BEGIN;
+-- Version 1. The migrate command supplies the transaction and migration lock.
 CREATE TABLE bindings (
     binding_id uuid PRIMARY KEY,
     version bigint NOT NULL CHECK (version > 0),
@@ -62,4 +61,3 @@ CREATE TABLE outbox (
 );
 CREATE INDEX outbox_due ON outbox(due_at,event_id);
 CREATE INDEX outbox_age ON outbox(created_at);
-COMMIT;

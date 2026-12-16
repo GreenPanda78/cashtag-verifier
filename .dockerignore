@@ -1,5 +1,4 @@
 *
-!*.go
-!go.mod
-!go.sum
-!schema.sql
+!ca-certificates.crt
+!cashtag-verifier
+!THIRD_PARTY.txt

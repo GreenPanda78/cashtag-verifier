@@ -86,7 +86,7 @@ func (c cashApp) check(ctx context.Context, b binding) result {
 		return result{Reason: "transport"}
 	}
 	var data struct {
-		Customer struct {
+		Customer *struct {
 			ID      string `json:"id"`
 			Cashtag string `json:"cashtag"`
 		} `json:"customer"`
@@ -97,11 +97,14 @@ func (c cashApp) check(ctx context.Context, b binding) result {
 	if len(body) > limit || json.Unmarshal(body, &data) != nil {
 		return result{Reason: "protocol"}
 	}
-	if resp.StatusCode == 404 && len(data.Errors) == 1 && data.Errors[0].Code == "NOT_FOUND" && data.Customer.ID == "" {
+	if resp.StatusCode == 404 && len(data.Errors) == 1 && data.Errors[0].Code == "NOT_FOUND" && data.Customer == nil {
 		return result{Reason: "not_found"}
 	}
+	if resp.StatusCode != 200 || len(data.Errors) != 0 || data.Customer == nil || data.Customer.ID != b.Customer {
+		return result{Reason: "protocol"}
+	}
 	got := normalize(data.Customer.Cashtag)
-	if resp.StatusCode != 200 || len(data.Errors) != 0 || data.Customer.ID != b.Customer || got == "" {
+	if got == "" {
 		return result{Reason: "protocol"}
 	}
 	if got != want {
